@@ -7,12 +7,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-/* VOICE work tool, exact and calm
-   IDEA a player-piano roll fed into a machine: each punched note is assigned to a motor
-   PICTURE the live piano roll, notes coloured by the motor that will play them, with a playhead
-   COLOUR white, black, cobalt title strip, pale cobalt zones; motor A cobalt, motor B orange
-   TYPE Space Grotesk 600 + Inter
-   LAYOUT strip with title and file button; roll full width; settings | tracks + output; Bambu steps */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d14,#e8ebf5);--mute:light-dark(#5a6072,#9aa1b8);--zone:light-dark(#eef2ff,#121831);--line:light-dark(#d3daf0,#252d4d);--cob:#1240e0;--a:light-dark(#1240e0,#6f8dff);--b:light-dark(#f05a14,#ff8a4c);--ghost:light-dark(#c4c9d8,#3a4160);--c:light-dark(#0f8f8a,#3fd1c9);--warn:light-dark(#b42318,#ff7a6e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -294,10 +288,7 @@ function parseMidi(buf){
   return{notes,tracks:tl,div,tempos,metas};
 }
 
-/* ---------- 3-track monophonic arrangement ----------
-   Walks through the song chord by chord and gives each of three voices (high, middle, low)
-   at most one note at a time. Notes always keep their original start, pitch and velocity;
-   a note is only shortened when a more important note needs its voice. */
+/* ---------- 3-track monophonic arrangement ---------- */
 function reduce3(song,on,opt){
   const fb=!song.div||song.notes.some(n=>n.ts==null);
   const div=fb?480:song.div,tempos=fb?[[0,500000]]:(song.tempos||[]),metas=fb?[]:(song.metas||[]);
@@ -471,11 +462,7 @@ function makeGcode(segs,cfg,title){
   return{text:L.join('\n'),moves,folded,path,tones,total,bounds:[X0,X1,Y0,Y1]};
 }
 
-/* ---------- Bambu built-in tune command (M1006) ----------
-   Bambu printers play their start-up chime with M1006, three voices per line:
-   A/C/E = note as a piano key number (49 = A4 = 440 Hz, 0 = silent), B/D/F = length,
-   L/M/N = volume 0-100. "M1006 S1" starts a tune and "M1006 W" plays it.
-   voices: [high, middle, low] lists of single-note-at-a-time notes {s,e,p}. */
+/* ---------- Bambu built-in tune command (M1006) ---------- */
 function makeM1006(voices,cfg,title){
   const unit=Math.max(1,cfg.unit||10)/1000,tempo=Math.max(.1,cfg.tempo/100),gap=Math.max(0,cfg.gap)/1000;
   const vol=Math.max(0,Math.min(100,Math.round(cfg.vol==null?100:cfg.vol)));
