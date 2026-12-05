@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MIDI to G-code</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool, exact and calm
+   IDEA a player-piano roll fed into a machine: each punched note is assigned to a motor
+   PICTURE the live piano roll, notes coloured by the motor that will play them, with a playhead
+   COLOUR white, black, cobalt title strip, pale cobalt zones; motor A cobalt, motor B orange
+   TYPE Space Grotesk 600 + Inter
+   LAYOUT strip with title and file button; roll full width; settings | tracks + output; Bambu steps */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d14,#e8ebf5);--mute:light-dark(#5a6072,#9aa1b8);--zone:light-dark(#eef2ff,#121831);--line:light-dark(#d3daf0,#252d4d);--cob:#1240e0;--a:light-dark(#1240e0,#6f8dff);--b:light-dark(#f05a14,#ff8a4c);--ghost:light-dark(#c4c9d8,#3a4160);--c:light-dark(#0f8f8a,#3fd1c9);--warn:light-dark(#b42318,#ff7a6e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;letter-spacing:-.02em;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,4.4vw,48px);text-wrap:balance}
+h2{font-size:22px;margin-bottom:14px}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.strip{background:var(--cob);color:#fff}
+.strip .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between}
+.strip p{margin:8px 0 0;max-width:60ch;color:#dfe6ff}
+.filebox{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.fname{font-size:14px;color:#dfe6ff;overflow-wrap:anywhere}
+button,.btn{font:600 15px/1 Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button:hover,.btn:hover{border-color:var(--a)}
+button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffb020;outline-offset:2px}
+.strip .btn{background:#fff;color:#0b1a66;border-color:#fff}
+.primary{background:var(--a);border-color:var(--a);color:#fff}
+.primary:hover{filter:brightness(1.1)}
+.rollbar{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;color:var(--mute)}
+.legend i{display:inline-block;width:14px;height:8px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.roll{position:relative;height:320px;overflow-x:auto;overflow-y:hidden;background:var(--zone);border:1px solid var(--line);border-radius:10px}
+.roll canvas{display:block;height:100%}
+.ph{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);opacity:.8;display:none;pointer-events:none}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:14px}
+.stats div{background:var(--bg);padding:10px 14px}
+.stats b{display:block;font:600 22px/1.2 "Space Grotesk",sans-serif;white-space:nowrap}
+.stats span{font-size:13px;color:var(--mute)}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px;align-items:start}
+.panel{border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--bg)}
+.panel+.panel{margin-top:24px}
+fieldset{border:0;margin:0 0 18px;padding:0}
+legend{font:600 15px "Space Grotesk",sans-serif;margin-bottom:8px;padding:0}
+.f{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+label.ck{flex-direction:row;align-items:center;gap:10px;font-size:15px;color:var(--ink);min-height:44px}
+input,select{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:100%}
+input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--a);flex:none}
+input[type=range]{padding:0;accent-color:var(--a)}
+.hint{font-size:13px;color:var(--mute);margin:6px 0 0}
+.tracks{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.tracks label{padding:0 12px;border-bottom:1px solid var(--line)}
+.tracks label:last-child{border-bottom:0}
+.tracks small{color:var(--mute);margin-left:auto;white-space:nowrap}
+.tag{font-size:12px;padding:2px 6px;border-radius:4px;background:var(--zone);color:var(--mute)}
+.out{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.msg{font-size:14px;margin-top:10px;min-height:1.5em}
+.msg.bad{color:var(--warn)}
+.path{position:relative;aspect-ratio:1;max-width:260px;margin:0 auto;background:var(--zone);border:1px solid var(--line);border-radius:8px}
+.path svg{position:absolute;inset:0;width:100%;height:100%}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px;counter-reset:s;padding:0;margin:0;list-style:none}
+.steps li{background:var(--zone);border-radius:10px;padding:16px 18px;counter-increment:s}
+.steps li::before{content:counter(s);display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--a);color:#fff;font:600 15px "Space Grotesk",sans-serif;margin-bottom:8px}
+.steps b{display:block;margin-bottom:4px}
+.notes{columns:2 320px;gap:32px;margin-top:20px;font-size:15px}
+.notes p{margin:0 0 10px;break-inside:avoid}
+pre{overflow-x:auto;background:var(--zone);border-radius:8px;padding:12px;font-size:13px;max-height:220px}
+.key{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.head3{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between;margin-bottom:14px}
+.head3 p{margin:6px 0 0;max-width:70ch;color:var(--mute);font-size:15px}
+body.drag .roll{outline:3px dashed var(--a);outline-offset:4px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.roll{height:240px}h2{font-size:20px}}
+</style>
+</head>
+<body>
+<header class="band strip">
+  <div class="wrap">
+    <div>
+      <h1>MIDI to G-code</h1>
+      <p>Turns a MIDI song into G-code that plays it on your Bambu Lab printer's motors, up to three notes at once, using the same command the printer uses for its start-up chime. It can also rewrite any MIDI file as three single-note acoustic tracks.</p>
+    </div>
+    <div class="filebox">
+      <label class="btn" for="file" style="flex-direction:row;color:#0b1a66">Open MIDI file<input id="file" type="file" accept=".mid,.midi,audio/midi" hidden></label>
+      <span class="fname" id="fname">Showing the built-in example: Ode to Joy (Beethoven)</span>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="band">
+  <div class="wrap">
+    <div class="rollbar">
+      <div class="legend">
+        <span><i style="background:var(--a)"></i><span id="legA">High voice</span></span>
+        <span id="legCwrap"><i style="background:var(--c)"></i>Middle voice</span>
+        <span><i style="background:var(--b)"></i><span id="legB">Low voice</span></span>
+        <span><i style="background:var(--ghost)"></i>Not played (too many notes at once)</span>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button id="play" type="button">▶ Preview sound</button>
+        <label style="flex-direction:row;align-items:center;gap:8px">Zoom<input id="zoom" type="range" min="0" max="100" value="0" style="width:120px"></label>
+      </div>
+    </div>
+    <div class="roll" id="roll"><canvas id="cv"></canvas><div class="ph" id="ph"></div></div>
+    <div class="stats" id="stats"></div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="wrap grid">
+    <form class="panel" id="cfg" autocomplete="off">
+      <h2>Printer and sound settings</h2>
+      <fieldset>
+        <legend>Printer</legend>
+        <div class="f">
+          <label>Model<select id="preset"></select></label>
+          <label>Sound method<select id="method"><option value="m1006">Built-in tune command (M1006)</option><option value="motion">Motor movement (classic)</option></select></label>
+        </div>
+        <div id="m1006Only">
+        <div class="f" style="margin-top:12px">
+          <label>Volume (0 to 100)<input id="vol" type="number" step="5" min="0" max="100"></label>
+          <label>Length unit (ms)<input id="unit" type="number" step="1" min="1" max="100"></label>
+          <label>Lines per block (0 = one block)<input id="block" type="number" step="8" min="0"></label>
+        </div>
+        <p class="hint">M1006 is the command Bambu printers use for their start-up sound. The motors hum in place. Nothing moves and no homing is needed. If the song plays too fast or too slow, change the length unit (10 is the usual value). Fine tune is ignored in this mode.</p>
+        <p class="hint">The printer pauses briefly between blocks. 0 plays the whole song as one block, with no pauses, if the printer can hold it. If a long song stops early, use blocks (for example 256) and the pauses will be rare.</p>
+        </div>
+        <div id="boundsBox">
+        <div class="f" style="margin-top:12px">
+          <label>X min<input id="x0" type="number" step="1"></label>
+          <label>X max<input id="x1" type="number" step="1"></label>
+          <label>Y min<input id="y0" type="number" step="1"></label>
+          <label>Y max<input id="y1" type="number" step="1"></label>
+        </div>
+        <p class="hint">The nozzle stays inside this box.</p>
+        </div>
+        <div id="motionOnly">
+        <div class="f" style="margin-top:12px">
+          <label>Motion type<select id="kin"><option value="corexy">CoreXY (X1, P1, P2, H2)</option><option value="cart">Bed slinger (A1, A1 mini)</option></select></label>
+        </div>
+        <div class="f" style="margin-top:12px">
+          <label>Motor A steps/mm<input id="spmA" type="number" step="0.01" min="1"></label>
+          <label>Motor B steps/mm<input id="spmB" type="number" step="0.01" min="1"></label>
+          <label>Acceleration mm/s²<input id="acc" type="number" step="100" min="500"></label>
+          <label>Max axis speed mm/s<input id="vmax" type="number" step="10" min="20"></label>
+        </div>
+        <p class="hint">The nozzle bounces back and forth inside the X and Y limits while it plays. If the song plays in the wrong octave, your printer's steps/mm differ: double or halve them, or use Transpose. On Bambu printers this method is very quiet, because their motors run in a silent mode.</p>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Music</legend>
+        <div class="f">
+          <label>Voices<select id="voices"><option value="3">3: high, middle and low (M1006)</option><option value="2">2: melody and bass</option><option value="1">1: melody only</option></select></label>
+          <label>Which notes in chords<select id="prio"><option value="outer">Highest and lowest</option><option value="top">Two highest</option></select></label>
+          <label>Transpose (semitones)<input id="transpose" type="number" step="1" min="-48" max="48"></label>
+          <label>Fine tune (cents)<input id="cents" type="number" step="1" min="-100" max="100"></label>
+          <label>Tempo %<input id="tempo" type="number" step="5" min="10" max="400"></label>
+          <label>Gap between notes (ms)<input id="gap" type="number" step="1" min="0" max="200"></label>
+          <label>Lowest note (MIDI)<input id="lo" type="number" step="1" min="0" max="127"></label>
+          <label>Highest note (MIDI)<input id="hi" type="number" step="1" min="0" max="127"></label>
+        </div>
+        <p class="hint">Notes outside the lowest/highest range are moved by whole octaves. Steppers sound best roughly between MIDI 40 (E2) and 96 (C7). 60 is middle C.</p>
+        <label class="ck"><input id="unison" type="checkbox">CoreXY: when only one note sounds, play it on both motors (louder)</label>
+        <label class="ck"><input id="drums" type="checkbox">Hide drum tracks (MIDI channel 10)</label>
+      </fieldset>
+      <button type="button" id="reset">Reset to model defaults</button>
+    </form>
+
+    <div>
+      <div class="panel">
+        <h2>Tracks</h2>
+        <div class="tracks" id="tracks"></div>
+        <p class="hint">Turn off accompaniment tracks to keep the melody clear. The printer plays at most three notes at once (two with motor movement).</p>
+      </div>
+      <div class="panel">
+        <h2>Get the G-code</h2>
+        <div class="path" id="pathbox"><svg id="path" aria-label="Nozzle path inside the bed area"></svg></div>
+        <p class="hint" style="text-align:center" id="pathcap">Nozzle path over the build plate</p>
+        <div class="out">
+          <button type="button" class="primary" id="dl">Download .gcode</button>
+          <button type="button" id="copy">Copy G-code</button>
+          <button type="button" id="test">Download test scale</button>
+        </div>
+        <div class="msg" id="msg"></div>
+        <details><summary>First lines of the file</summary><pre id="peek"></pre></details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="wrap panel">
+    <div class="head3">
+      <div>
+        <h2 style="margin:0">Make a 3-track acoustic MIDI</h2>
+        <p>Rewrites the open MIDI file as three tracks that each play one note at a time (high, middle and low), on acoustic instruments. Every kept note has its original start, pitch and loudness, and the tempo and time signature are copied over. Notes are only cut short or left out where more than three sound at once.</p>
+      </div>
+      <button id="play3" type="button">▶ Preview 3 tracks</button>
+    </div>
+    <div class="legend" style="margin-bottom:10px">
+      <span><i style="background:var(--a)"></i>High voice</span>
+      <span><i style="background:var(--c)"></i>Middle voice</span>
+      <span><i style="background:var(--b)"></i>Low voice</span>
+      <span><i style="background:var(--ghost)"></i>Left out or cut short</span>
+    </div>
+    <div class="roll" id="roll3" style="height:260px;overflow:hidden"><canvas id="cv3"></canvas><div class="ph" id="ph3"></div></div>
+    <div class="stats" id="stats3"></div>
+    <div class="f" style="margin-top:16px">
+      <label for="inst0"><span><i class="key" style="background:var(--a)"></i>High voice instrument</span><select id="inst0"></select></label>
+      <label for="inst1"><span><i class="key" style="background:var(--c)"></i>Middle voice instrument</span><select id="inst1"></select></label>
+      <label for="inst2"><span><i class="key" style="background:var(--b)"></i>Low voice instrument</span><select id="inst2"></select></label>
+    </div>
+    <p class="hint">Uses the tracks ticked under Tracks above. Drum tracks are left out because drums have no pitch.</p>
+    <div class="out">
+      <button type="button" class="primary" id="dl3">Download 3-track .mid</button>
+      <button type="button" id="use3">Use it for the G-code</button>
+    </div>
+    <div class="msg" id="msg3"></div>
+  </div>
+</section>
+
+<section class="band" style="background:var(--zone)">
+  <div class="wrap">
+    <h2>Send it with Bambu Studio</h2>
+    <ol class="steps">
+      <li><b>Download the .gcode</b>Pick your printer model above, check the preview sounds right, then press Download.</li>
+      <li><b>Copy it to the microSD card</b>Take the microSD card out of the printer, put it in a card reader on your computer and copy the .gcode file onto it. Then put the card back in the printer.</li>
+      <li><b>Start it on the printer</b>On the printer's screen open the file list (SD card), pick the song and start it. With M1006 (the default) it plays straight away with nothing moving. Nothing heats up and no filament is used.</li>
+      <li><b>Why not Bambu Studio?</b>Bambu Studio can preview the file, but its Print and Send buttons expect a sliced project with filament, so they refuse a music file. The printer itself is happy to run it from the card.</li>
+    </ol>
+    <div class="notes">
+      <p><b>Two ways to make sound.</b> The default, M1006, is the command Bambu printers use for their own start-up chime: the motors hum the notes in place, up to three at once, with nothing moving. "Motor movement" is the classic method of moving the axes at each note's speed; it is very quiet on Bambu printers.</p>
+      <p><b>Timing check (M1006):</b> the test file plays A4 (440 Hz) for exactly two seconds, a C major scale, then a 3-note chord. If the first note isn't two seconds long, change Length unit in the settings.</p>
+      <p><b>Motor movement only:</b> clear the plate (the printer homes and the nozzle travels), and keep the speed setting on Standard, since Silent mode slows every move so the song plays slower and lower.</p>
+      <p><b>Previewing in Bambu Studio</b> works only for motor-movement files, which carry one tiny marker move (0.0002 mm of extrusion, less than one motor step) so Bambu Studio agrees to open them. M1006 files have no moves to preview.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<script id="engine">
+/* ---------- MIDI parsing ---------- */
+function parseMidi(buf){
+  const d=new DataView(buf);let p=0;
+  const str=n=>{let s='';for(let i=0;i<n;i++)s+=String.fromCharCode(d.getUint8(p++));return s};
+  const u32=()=>{const v=d.getUint32(p);p+=4;return v};
+  const u16=()=>{const v=d.getUint16(p);p+=2;return v};
+  const vlq=()=>{let v=0,b;do{b=d.getUint8(p++);v=(v<<7)|(b&127)}while(b&128);return v};
+  if(str(4)!=='MThd')throw new Error('This is not a MIDI file (no MThd header).');
+  const hl=u32(),hs=p;u16();const ntr=u16(),div=u16();p=hs+hl;
+  const tempos=[],raw=[],tracks=[],metas=[];
+  for(let t=0;t<ntr&&p+8<=d.byteLength;t++){
+    const id=str(4),len=u32(),end=Math.min(p+len,d.byteLength);
+    if(id!=='MTrk'){p=end;continue}
+    const tr={name:'',chans:new Set(),count:0,idx:tracks.length};tracks.push(tr);
+    let tick=0,run=0;const open={};
+    while(p<end){
+      tick+=vlq();let st=d.getUint8(p);
+      if(st&128)p++;else st=run;
+      if(st===0xFF){const ty=d.getUint8(p++),l=vlq();
+        if(ty===0x51&&l===3)tempos.push([tick,(d.getUint8(p)<<16)|(d.getUint8(p+1)<<8)|d.getUint8(p+2)]);
+        if(ty===0x58||ty===0x59){const b=[];for(let i=0;i<l;i++)b.push(d.getUint8(p+i));metas.push([tick,ty,b])}
+        if((ty===0x03||ty===0x04)&&!tr.name){let s='';for(let i=0;i<l;i++)s+=String.fromCharCode(d.getUint8(p+i));tr.name=s.trim()}
+        p+=l;if(ty===0x2F)break;continue}
+      if(st===0xF0||st===0xF7){p+=vlq();continue}
+      run=st;const hi=st&0xF0,ch=st&15;
+      const a=d.getUint8(p++),b=(hi===0xC0||hi===0xD0)?0:d.getUint8(p++);
+      const key=ch*128+a;
+      if(hi===0x90&&b>0){(open[key]=open[key]||[]).push([tick,b])}
+      else if(hi===0x80||(hi===0x90&&b===0)){const q=open[key];if(q&&q.length){const[s,v]=q.shift();raw.push({ts:s,te:tick,p:a,v,ch,t:tr.idx});tr.chans.add(ch);tr.count++}}
+    }
+    for(const k in open)for(const[s,v]of open[k]){raw.push({ts:s,te:tick,p:k%128,v,ch:k>>7,t:tr.idx});tr.chans.add(k>>7);tr.count++}
+    p=end;
+  }
+  let toSec;
+  if(div&0x8000){const fps=256-(div>>8),tpf=div&255;toSec=tk=>tk/(fps*tpf)}
+  else{
+    tempos.sort((x,y)=>x[0]-y[0]);
+    const map=[[0,0,500000]];
+    for(const[tk,us]of tempos){const l=map[map.length-1];const sec=l[1]+(tk-l[0])*l[2]/1e6/div;if(tk===l[0])map[map.length-1]=[tk,l[1],us];else map.push([tk,sec,us])}
+    toSec=tk=>{let i=map.length-1;while(i>0&&map[i][0]>tk)i--;const m=map[i];return m[1]+(tk-m[0])*m[2]/1e6/div};
+  }
+  const notes=raw.map(n=>({s:toSec(n.ts),e:toSec(n.te),ts:n.ts,te:n.te,p:n.p,v:n.v,ch:n.ch,t:n.t})).filter(n=>n.e>n.s).sort((a,b)=>a.s-b.s||b.p-a.p);
+  const tl=tracks.filter(t=>t.count).map(t=>({idx:t.idx,name:t.name||('Track '+(t.idx+1)),count:t.count,drums:[...t.chans].every(c=>c===9),chans:[...t.chans]}));
+  return{notes,tracks:tl,div,tempos,metas};
+}
+
+/* ---------- 3-track monophonic arrangement ----------
+   Walks through the song chord by chord and gives each of three voices (high, middle, low)
+   at most one note at a time. Notes always keep their original start, pitch and velocity;
+   a note is only shortened when a more important note needs its voice. */
+function reduce3(song,on,opt){
+  const fb=!song.div||song.notes.some(n=>n.ts==null);
+  const div=fb?480:song.div,tempos=fb?[[0,500000]]:(song.tempos||[]),metas=fb?[]:(song.metas||[]);
+  const ns=song.notes.filter(n=>on.has(n.t)&&!(opt.drums&&n.ch===9)).map(n=>({s:n.s,e:n.e,p:n.p,v:n.v||90,
+    ts:fb?Math.round(n.s*960):n.ts,te:fb?Math.round(n.e*960):n.te,d:Math.max(n.e-n.s,1e-3)})).sort((a,b)=>a.s-b.s||b.p-a.p);
+  const imp=n=>10+Math.min(n.d,2)*4+n.v/127*3;
+  const V=[0,1,2].map(()=>({cur:null,last:null,out:[]}));
+  let shortened=0;
+  for(let i=0;i<ns.length;){
+    const t=ns[i].s,G0=[];
+    while(i<ns.length&&ns[i].s-t<=.015)G0.push(ns[i++]);
+    for(const v of V)if(v.cur&&v.cur.e<=t+.005)v.cur=null;
+    const byP=new Map();for(const n of G0){const o=byP.get(n.p);if(!o||imp(n)>imp(o))byP.set(n.p,n)}
+    let G=[...byP.values()].sort((a,b)=>b.p-a.p);
+    if(G.length>6){const mid=G.slice(1,-1).sort((a,b)=>imp(b)-imp(a)).slice(0,4);G=[G[0],...mid,G[G.length-1]].sort((a,b)=>b.p-a.p)}
+    const sp=[...G.map(n=>n.p),...V.filter(v=>v.cur).map(v=>v.cur.p)];
+    const hiP=Math.max(...sp),loP=Math.min(...sp),multi=sp.length>1;
+    const val=n=>imp(n)+(n.p===hiP?8:0)+(multi&&n.p===loP?5:0);
+    const K=G.length;let best=[-1,-1,-1],bs=-Infinity;
+    for(let a=-1;a<K;a++)for(let b=-1;b<K;b++)for(let c=-1;c<K;c++){
+      if((a>=0&&(a===b||a===c))||(b>=0&&b===c))continue;
+      const as=[a,b,c],pv=[];let sc=0;
+      for(let v=0;v<3;v++){
+        const k=as[v],vo=V[v];
+        if(k<0){pv[v]=vo.cur?vo.cur.p:null;continue}
+        const n=G[k];sc+=val(n);
+        if(vo.cur)sc-=imp(vo.cur)*(vo.cur.e-t)/vo.cur.d*.9+1;
+        if(vo.last!==null)sc-=Math.abs(n.p-vo.last)*.12;
+        sc-=v===0?(hiP-n.p)*.05+Math.max(0,60-n.p)*.08:v===2?(n.p-loP)*.05+Math.max(0,n.p-55)*.08:0;
+        pv[v]=n.p;
+      }
+      if(pv[0]===null&&(pv[1]!==null||pv[2]!==null))sc-=1;
+      if(pv[2]===null&&pv[1]!==null)sc-=1.5;
+      for(let v=0;v<3;v++)for(let w=v+1;w<3;w++)if(pv[v]!==null&&pv[w]!==null){if(pv[v]<pv[w])sc-=4;else if(pv[v]===pv[w])sc-=1}
+      if(sc>bs){bs=sc;best=as}
+    }
+    for(let v=0;v<3;v++){
+      const k=best[v];if(k<0)continue;const n=G[k],vo=V[v];
+      if(vo.cur)shortened++;
+      const prev=vo.out[vo.out.length-1];
+      if(prev&&prev.te>n.ts){prev.e=n.s;prev.te=n.ts}
+      const o={s:n.s,e:n.e,p:n.p,v:n.v,ts:n.ts,te:n.te,d:n.d};vo.out.push(o);vo.cur=o;vo.last=n.p;
+    }
+  }
+  const voices=V.map(v=>v.out.filter(o=>o.e-o.s>=.02&&o.te>o.ts));
+  const kept=voices.reduce((a,v)=>a+v.length,0);
+  const tot=ns.reduce((a,n)=>a+n.d,0),keptT=voices.flat().reduce((a,n)=>a+(n.e-n.s),0);
+  return{voices,kept,total:ns.length,shortened,coverage:tot?keptT/tot:0,div,tempos,metas};
+}
+
+function writeMidi(red,title,inst){
+  const out=[],add=b=>{for(const x of b)out.push(x)};
+  const vlq=n=>{n=Math.max(0,Math.round(n));const b=[n&127];while(n>>=7)b.unshift((n&127)|128);return b};
+  const txt=s=>Array.from(unescape(encodeURIComponent(s)),c=>c.charCodeAt(0));
+  const meta=(ty,b)=>[0xFF,ty,...vlq(b.length),...b];
+  const chunk=(id,d)=>{add(txt(id));add([(d.length>>>24)&255,(d.length>>16)&255,(d.length>>8)&255,d.length&255]);add(d)};
+  const trk=evs=>{evs.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const d=[];let last=0;
+    for(const[tk,,b]of evs){for(const x of vlq(tk-last))d.push(x);for(const x of b)d.push(x);last=tk}
+    d.push(0,0xFF,0x2F,0);return d};
+  const t0=[[0,0,meta(3,txt(title))]];
+  red.tempos.forEach(([tk,us])=>t0.push([tk,1,[0xFF,0x51,3,(us>>16)&255,(us>>8)&255,us&255]]));
+  red.metas.forEach(([tk,ty,b])=>t0.push([tk,1,meta(ty,b)]));
+  const tracks=[trk(t0)];
+  red.voices.forEach((vs,ch)=>{
+    const evs=[[0,0,meta(3,txt(inst[ch].name))],[0,1,[0xC0|ch,inst[ch].prog]],[0,1,[0xB0|ch,7,100]]];
+    for(const n of vs){const v=Math.min(127,Math.max(1,n.v|0));evs.push([n.ts,3,[0x90|ch,n.p,v]],[Math.max(n.te,n.ts+1),2,[0x80|ch,n.p,64]])}
+    tracks.push(trk(evs));
+  });
+  chunk('MThd',[0,1,0,tracks.length,(red.div>>8)&255,red.div&255]);
+  for(const d of tracks)chunk('MTrk',d);
+  return new Uint8Array(out);
+}
+
+/* ---------- note selection: which notes each motor plays ---------- */
+function buildSegments(song,cfg,on){
+  const tempo=Math.max(.1,cfg.tempo/100),lo=Math.min(cfg.lo,cfg.hi),hi=Math.max(cfg.lo,cfg.hi);
+  let shifted=0;const ns=[];
+  song.notes.forEach((n,i)=>{
+    if(!on.has(n.t))return;
+    if(cfg.drums&&n.ch===9)return;
+    const p0=n.p+cfg.transpose;let q=p0;
+    if(hi-lo>=11){while(q<lo)q+=12;while(q>hi)q-=12}
+    if(q!==p0)shifted++;
+    const s=n.s/tempo,e0=n.e/tempo,e=Math.max(s+.02,e0-cfg.gap/1000);
+    ns.push({id:i,s,e,p:q});
+  });
+  const ev=[];ns.forEach(n=>{ev.push([n.s,1,n]);ev.push([n.e,0,n])});
+  ev.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const act=new Set(),segs=[];let cur=null;
+  const pick=()=>{
+    if(!act.size)return[null,null];
+    const arr=[...act].sort((a,b)=>b.p-a.p||a.s-b.s);
+    const A=arr[0];if(cfg.voices<2)return[A,null];
+    const prev=segs[segs.length-1];
+    if(arr.length===1&&prev&&prev.b===A)return[null,A];
+    const rest=arr.filter(n=>n.p!==A.p);if(!rest.length)return[A,null];
+    return[A,cfg.prio==='top'?rest[0]:rest[rest.length-1]];
+  };
+  for(let i=0;i<ev.length;){
+    const t=ev[i][0];
+    if(cur!==null&&t>cur){const[a,b]=pick();segs.push({s:cur,e:t,a,b})}
+    while(i<ev.length&&ev[i][0]===t){const[,k,n]=ev[i];if(k)act.add(n);else act.delete(n);i++}
+    cur=t;
+  }
+  const out=[];
+  for(const g of segs){
+    const l=out[out.length-1];
+    if(l&&l.a===g.a&&l.b===g.b){l.e=g.e;continue}
+    if(l&&g.e-g.s<.006){l.e=g.e;continue}
+    out.push({...g});
+  }
+  const played=new Set();out.forEach(g=>{if(g.a)played.add(g.a.id);if(g.b)played.add(g.b.id)});
+  return{segs:out,ns,shifted,played};
+}
+
+/* ---------- G-code generation ---------- */
+function makeGcode(segs,cfg,title){
+  const tune=2**(cfg.cents/1200),freq=p=>440*2**((p-69)/12)*tune;
+  let folded=0;
+  const speed=(p,spm)=>{let v=freq(p)/spm;while(v>cfg.vmax){v/=2;folded++}return v};
+  const X0=Math.min(cfg.x0,cfg.x1),X1=Math.max(cfg.x0,cfg.x1),Y0=Math.min(cfg.y0,cfg.y1),Y1=Math.max(cfg.y0,cfg.y1);
+  const r4=v=>Math.round(v*1e4)/1e4,fmt=v=>String(r4(v));
+  const L=[],path=[],tones=[];
+  let x=r4((X0+X1)/2),y=r4((Y0+Y1)/2),sA=1,sB=1,rest=0,moves=0,clock=0;
+  const flushRest=()=>{const ms=Math.round(rest*1000);if(ms>0)L.push('G4 P'+ms);rest=0};
+  path.push([x,y]);
+  const total=segs.length?segs[segs.length-1].e-segs[0].s:0;
+  L.push('; '+title,'; Generated by MIDI to G-code. Plays music on the stepper motors; no heating, no extrusion.',
+    `; Kinematics: ${cfg.kin==='corexy'?'CoreXY':'Cartesian'}, steps/mm A=${cfg.spmA} B=${cfg.spmB}`,
+    '; Song length: '+total.toFixed(1)+' s','; Keep the printer speed on Standard (100%).','',
+    'M104 S0 ; hotend off','M140 S0 ; bed off','M106 P1 S0','M106 P2 S0','M106 P3 S0 ; fans off (quieter)',
+    'G90 ; absolute positioning','M220 S100 ; 100% speed',`M204 S${cfg.acc} ; acceleration`,
+    'G28 ; home all axes','G1 Z10 F1200 ; move bed clear of the nozzle',
+    `G1 X${fmt(x)} Y${fmt(y)} F9000 ; centre`,
+    '; Bambu Studio only opens G-code that contains an extrusion move. This one pushes 0.0002 mm,',
+    '; less than a single extruder motor step, so no filament moves.',
+    '; CHANGE_LAYER','; Z_HEIGHT: 10','; LAYER_HEIGHT: 0.2',';LAYER_CHANGE',';Z:10',';HEIGHT:0.2',
+    '; FEATURE: Outer wall',';TYPE:External perimeter','; LINE_WIDTH: 0.4',';WIDTH:0.4',
+    'M83 ; relative extrusion',`G1 X${fmt(x+1)} E0.0002 F600`,`G1 X${fmt(x)} F600`,
+    '; FEATURE: Custom',';TYPE:Custom',
+    'M400','G4 P500','; ---- song ----');
+  const vel=(a,b,vA,vB)=>cfg.kin==='corexy'?[(a*vA+b*vB)/2,(a*vA-b*vB)/2]:[a*vA,b*vB];
+  const wall=(vx,vy)=>{let t=Infinity;
+    if(vx>1e-9)t=Math.min(t,(X1-x)/vx);else if(vx<-1e-9)t=Math.min(t,(x-X0)/-vx);
+    if(vy>1e-9)t=Math.min(t,(Y1-y)/vy);else if(vy<-1e-9)t=Math.min(t,(y-Y0)/-vy);return t};
+  for(const g of segs){
+    const dur=g.e-g.s;
+    if(!g.a&&!g.b){rest+=dur;tones.push([clock,dur,[0,0,0]]);clock+=dur;continue}
+    let vA=g.a?speed(g.a.p,cfg.spmA):0,vB=g.b?speed(g.b.p,cfg.spmB):0;
+    if(cfg.kin==='corexy'&&cfg.unison&&!(g.a&&g.b)){const one=g.a||g.b;vA=speed(one.p,cfg.spmA);vB=speed(one.p,cfg.spmB)}
+    tones.push([clock,dur,[vA*cfg.spmA,0,vB*cfg.spmB]]);clock+=dur;
+    flushRest();
+    let rem=dur,guard=0;
+    while(rem>1e-4&&guard++<1000){
+      const combos=[[sA,sB],[-sA,sB],[sA,-sB],[-sA,-sB]];let best=null;
+      for(const c of combos){const[vx,vy]=vel(c[0],c[1],vA,vB),tw=wall(vx,vy);
+        if(tw>=rem){best={c,tw,vx,vy};break}if(!best||tw>best.tw)best={c,tw,vx,vy}}
+      [sA,sB]=best.c;const t=Math.min(rem,best.tw);
+      if(t<1e-4){rest+=rem;break}
+      const nx=r4(Math.min(X1,Math.max(X0,x+best.vx*t))),ny=r4(Math.min(Y1,Math.max(Y0,y+best.vy*t)));
+      const dist=Math.hypot(nx-x,ny-y);
+      if(dist<2e-4){rest+=t;rem-=t;continue}
+      flushRest();
+      let cmd='G1';if(nx!==x)cmd+=' X'+fmt(nx);if(ny!==y)cmd+=' Y'+fmt(ny);
+      cmd+=' F'+(Math.round(dist/t*60*100)/100);L.push(cmd);
+      x=nx;y=ny;moves++;if(path.length<8000)path.push([x,y]);rem-=t;
+    }
+  }
+  flushRest();
+  L.push('; ---- end ----','M400','M220 S100','; done','');
+  return{text:L.join('\n'),moves,folded,path,tones,total,bounds:[X0,X1,Y0,Y1]};
+}
+
+/* ---------- Bambu built-in tune command (M1006) ----------
+   Bambu printers play their start-up chime with M1006, three voices per line:
+   A/C/E = note as a piano key number (49 = A4 = 440 Hz, 0 = silent), B/D/F = length,
+   L/M/N = volume 0-100. "M1006 S1" starts a tune and "M1006 W" plays it.
+   voices: [high, middle, low] lists of single-note-at-a-time notes {s,e,p}. */
+function makeM1006(voices,cfg,title){
+  const unit=Math.max(1,cfg.unit||10)/1000,tempo=Math.max(.1,cfg.tempo/100),gap=Math.max(0,cfg.gap)/1000;
+  const vol=Math.max(0,Math.min(100,Math.round(cfg.vol==null?100:cfg.vol)));
+  const use=cfg.voices>=3?[0,1,2]:cfg.voices>=2?[0,2]:[0];
+  const lo=Math.max(21,Math.min(cfg.lo,cfg.hi)),hi=Math.min(108,Math.max(cfg.lo,cfg.hi));
+  let folded=0;
+  const fold=p=>{const p0=p+cfg.transpose;let q=p0;
+    if(hi-lo>=11){while(q<lo)q+=12;while(q>hi)q-=12}
+    while(q<21)q+=12;while(q>108)q-=12;
+    if(q!==p0)folded++;return q};
+  const vs=use.map(k=>(voices[k]||[]).map(n=>{const s=n.s/tempo;return{s,e:Math.max(s+unit,n.e/tempo-gap),p:fold(n.p),k}}).sort((a,b)=>a.s-b.s));
+  const spans=vs.flat();
+  const times=[...new Set(spans.flatMap(n=>[n.s,n.e]))].sort((a,b)=>a-b);
+  const t0=times.length?times[0]:0,qt=t=>Math.round((t-t0)/unit);
+  const ptr=vs.map(()=>0),ev=[];
+  for(let i=0;i+1<times.length;i++){
+    const a=times[i],u=qt(times[i+1])-qt(a);if(u<=0)continue;
+    const keys=[0,0,0];
+    vs.forEach((l,j)=>{while(ptr[j]<l.length&&l[ptr[j]].e<=a)ptr[j]++;const n=l[ptr[j]];if(n&&n.s<=a)keys[use[j]]=n.p-20});
+    const last=ev[ev.length-1];
+    if(last&&last.keys.join()===keys.join())last.u+=u;else ev.push({keys,u});
+  }
+  const MAXU=100,BLOCK=cfg.block>0?cfg.block:Infinity,tones=[],notes=[];let clock=0,uc=0;
+  for(const e of ev){
+    const f=e.keys.map(k=>k?440*2**((k-49)/12):0);tones.push([clock,e.u*unit,f]);clock+=e.u*unit;
+    for(let u=e.u;u>0;){
+      const c=Math.min(MAXU,u);u-=c;const[k0,k1,k2]=e.keys;
+      notes.push({u:uc,s:`M1006 A${k0} B${c} L${k0?vol:0} C${k1} D${c} M${k1?vol:0} E${k2} F${c} N${k2?vol:0}`});uc+=c;
+    }
+  }
+  const L=['; '+title,
+    '; Plays music with M1006, the command Bambu printers use for their start-up sound.',
+    '; Nothing moves, heats up or extrudes: the motors hum in place.',
+    `; Notes are piano keys (49 = A4, 440 Hz). Lengths are in units of ${unit*1000} ms.`,
+    '; Start it from the printer screen (microSD card).','',
+    'M17 ; motors on: M1006 plays through them','M400 S1'];
+  const nb=Math.max(1,Math.ceil(notes.length/BLOCK));
+  for(let b=0;b<nb;b++){
+    L.push('M1006 S1');
+    (BLOCK===Infinity?notes:notes.slice(b*BLOCK,(b+1)*BLOCK)).forEach(n=>L.push(n.s));
+    L.push('M1006 W');
+  }
+  L.push('; done','');
+  return{text:L.join('\n'),lines:notes.length,folded,tones,total:clock,spans,t0};
+}
+if(typeof module!=='undefined')module.exports={parseMidi,reduce3,writeMidi,buildSegments,makeGcode,makeM1006};
+</script>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const BBL={method:'m1006',vol:100,unit:10,block:0};
+const CXY={...BBL,kin:'corexy',spmA:80,spmB:80,acc:10000,vmax:400};
+const PRESETS={
+  x1:{name:'X1 / X1 Carbon / X1E',...CXY,x0:30,x1:226,y0:30,y1:226},
+  p1:{name:'P1P / P1S / P2S',...CXY,x0:30,x1:226,y0:30,y1:226},
+  h2:{name:'H2D / H2S',...CXY,x0:40,x1:300,y0:40,y1:280},
+  a1:{name:'A1',...BBL,kin:'cart',spmA:80,spmB:80,acc:6000,vmax:300,x0:30,x1:226,y0:30,y1:226},
+  a1m:{name:'A1 mini',...BBL,kin:'cart',spmA:80,spmB:80,acc:6000,vmax:250,x0:25,x1:155,y0:25,y1:155}
+};
+const MUSIC={voices:3,prio:'outer',transpose:0,cents:0,tempo:100,gap:15,lo:40,hi:96,unison:true,drums:true};
+const NUM=['spmA','spmB','acc','vmax','x0','x1','y0','y1','transpose','cents','tempo','gap','lo','hi','voices','vol','unit','block'];
+const SEL=['preset','kin','prio','method'],CK=['unison','drums'];
+$('preset').innerHTML=Object.entries(PRESETS).map(([k,v])=>`<option value="${k}">${v.name}</option>`).join('');
+/* General MIDI acoustic instruments: [program number, name] */
+const ACOUSTIC=[[0,'Acoustic Grand Piano'],[1,'Bright Acoustic Piano'],[24,'Acoustic Guitar (nylon)'],[25,'Acoustic Guitar (steel)'],[32,'Acoustic Bass'],
+  [40,'Violin'],[41,'Viola'],[42,'Cello'],[43,'Contrabass'],[46,'Orchestral Harp'],[11,'Vibraphone'],[12,'Marimba'],[105,'Banjo'],
+  [56,'Trumpet'],[57,'Trombone'],[60,'French Horn'],[64,'Soprano Sax'],[66,'Tenor Sax'],[68,'Oboe'],[70,'Bassoon'],[71,'Clarinet'],[73,'Flute']];
+const VOICE=['High','Middle','Low'],INST_DEF=[0,24,32];
+[0,1,2].forEach(v=>{$('inst'+v).innerHTML=ACOUSTIC.map(([p,n])=>`<option value="${p}">${n}</option>`).join('');$('inst'+v).value=INST_DEF[v]});
+try{const si=JSON.parse(localStorage.getItem('midi2gcode-inst')||'null');if(si)si.forEach((p,v)=>{if(ACOUSTIC.some(a=>a[0]===p))$('inst'+v).value=p})}catch(e){}
+const inst=()=>[0,1,2].map(v=>{const p=+$('inst'+v).value;return{prog:p,name:VOICE[v]+': '+ACOUSTIC.find(a=>a[0]===p)[1]}});
+
+let song,songName,on=new Set(),res,gc,red,pps=0,audio=null;
+
+/* example song: Ode to Joy, public domain */
+function demo(){
+  const m='64 64 65 67 67 65 64 62 60 60 62 64 64:1.5 62:.5 62:2 64 64 65 67 67 65 64 62 60 60 62 64 62:1.5 60:.5 60:2 62 62 64 60 62 64:.5 65:.5 64 60 62 64:.5 65:.5 64 62 60 62 55:2 64 64 65 67 67 65 64 62 60 60 62 64 62:1.5 60:.5 60:2';
+  const b=[48,43,48,43,48,43,48,48,43,48,43,48,48,43,48,48];
+  const q=.5,notes=[];let t=0;
+  for(const tok of m.split(' ')){const[p,l]=tok.split(':');const d=(+l||1)*q;notes.push({s:t,e:t+d*.95,p:+p,v:90,ch:0,t:0});t+=d}
+  b.forEach((p,i)=>{for(let k=0;k<2;k++)notes.push({s:i*4*q+k*2*q,e:i*4*q+k*2*q+q*1.9,p,v:70,ch:1,t:1})});
+  notes.forEach(n=>{n.ts=Math.round(n.s*960);n.te=Math.round(n.e*960)});
+  notes.sort((a,c)=>a.s-c.s);
+  return{div:480,tempos:[[0,500000]],metas:[[0,0x58,[4,2,24,8]]],notes,tracks:[{idx:0,name:'Melody',count:notes.filter(n=>n.t===0).length,drums:false},{idx:1,name:'Bass',count:notes.filter(n=>n.t===1).length,drums:false}]};
+}
+
+function readCfg(){
+  const c={};NUM.forEach(k=>c[k]=+$(k).value||0);SEL.forEach(k=>c[k]=$(k).value);CK.forEach(k=>c[k]=$(k).checked);
+  if(c.spmA<=0)c.spmA=80;if(c.spmB<=0)c.spmB=80;if(c.vmax<=0)c.vmax=300;if(c.tempo<=0)c.tempo=100;return c;
+}
+function writeCfg(c){NUM.forEach(k=>{if(k in c)$(k).value=c[k]});SEL.forEach(k=>{if(k in c)$(k).value=c[k]});CK.forEach(k=>{if(k in c)$(k).checked=c[k]})}
+function applyPreset(k){const p=PRESETS[k];writeCfg({...p,preset:k})}
+function save(){try{localStorage.setItem('midi2gcode',JSON.stringify(readCfg()))}catch(e){}}
+function load(){try{return JSON.parse(localStorage.getItem('midi2gcode')||'null')}catch(e){return null}}
+
+function setSong(s,name){
+  song=s;songName=name;stop();
+  on=new Set(s.tracks.filter(t=>!t.drums).map(t=>t.idx));
+  if(!on.size)on=new Set(s.tracks.map(t=>t.idx));
+  $('tracks').innerHTML=s.tracks.length?s.tracks.map(t=>`<label class="ck"><input type="checkbox" data-t="${t.idx}" ${on.has(t.idx)?'checked':''}><span class="tn"></span>${t.drums?'<span class="tag">drums</span>':''}<small>${t.count} notes</small></label>`).join(''):'<p class="hint" style="padding:12px">No notes found in this file.</p>';
+  $('tracks').querySelectorAll('.tn').forEach((el,i)=>el.textContent=s.tracks[i].name);
+  pps=0;$('zoom').value=0;update();
+}
+
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function fmtT(s){const m=Math.floor(s/60),r=Math.round(s%60);return m+':'+String(r).padStart(2,'0')}
+
+let view={ghost:[],spans:[]};
+function update(){
+  const c=readCfg(),m=c.method==='m1006';
+  $('m1006Only').hidden=!m;$('motionOnly').hidden=m;
+  $('prio').disabled=m||c.voices<2;$('unison').disabled=c.kin!=='corexy';$('cents').disabled=m;
+  $('legA').textContent=m?'High voice':'Motor A (melody)';$('legB').textContent=m?'Low voice':'Motor B (bass)';
+  $('legCwrap').hidden=!(m&&c.voices>=3);
+  $('boundsBox').hidden=m;
+  $('pathbox').hidden=m;$('pathcap').textContent=m?'Nothing moves in this mode: the motors hum in place.':'Nozzle path over the build plate';
+  red=reduce3(song,on,{drums:true});
+  res=buildSegments(song,c,on);
+  const title=(songName||'song')+' (MIDI to G-code)';
+  let played,count,countLabel;
+  if(m){
+    gc=makeM1006(red.voices,c,title);
+    view={ghost:res.ns,spans:gc.spans};
+    played=gc.spans.length;count=gc.lines;countLabel='tune commands';
+  }else{
+    gc=makeGcode(res.segs,c,title);
+    const sp=[];res.segs.forEach(s=>{if(s.a)sp.push({s:s.s,e:s.e,p:s.a.p,k:0});if(s.b)sp.push({s:s.s,e:s.e,p:s.b.p,k:2})});
+    view={ghost:res.ns,spans:sp};
+    played=res.played.size;count=gc.moves;countLabel='moves';
+  }
+  const total=res.ns.length,kb=gc.text.length/1024;
+  const st=[[fmtT(gc.total),'song length'],[played+' / '+total,'notes played'],[count.toLocaleString(),countLabel],[kb>1024?(kb/1024).toFixed(1)+' MB':Math.max(1,Math.round(kb))+' KB','file size'],[String((m?0:res.shifted)+gc.folded),'notes moved an octave']];
+  $('stats').innerHTML=st.map(([b,s])=>`<div><b>${esc(b)}</b><span>${s}</span></div>`).join('');
+  const dropped=total-played,maxV=m?Math.min(3,c.voices):Math.min(2,c.voices);
+  msg(total?(dropped>total*.4?`${dropped} notes can't be played because more than ${maxV} sound at once. Try turning off some tracks.`:''):'No notes selected. Turn on a track.',dropped>total*.4||!total);
+  $('peek').textContent=gc.text.split('\n').slice(0,40).join('\n');
+  drawRoll();if(!m)drawPath();save();update3();
+}
+
+function update3(){
+  const st=[[red.kept+' / '+red.total,'notes kept'],[Math.round(red.coverage*100)+'%','of note time kept'],[String(red.shortened),'notes cut short'],[String(red.total-red.kept),'notes left out']];
+  $('stats3').innerHTML=st.map(([b,s])=>`<div><b>${esc(b)}</b><span>${s}</span></div>`).join('');
+  $('msg3').textContent=red.total?'':'No pitched notes to arrange. Open a MIDI file or tick a track above.';$('msg3').className='msg'+(red.total?'':' bad');
+  drawRoll3();
+}
+function cssColor(box,v){const e=document.createElement('i');e.style.color=`var(${v})`;box.append(e);const r=getComputedStyle(e).color;e.remove();return r}
+function drawRoll3(){
+  const cv=$('cv3'),box=$('roll3'),W=box.clientWidth-2,H=box.clientHeight-2,dpr=window.devicePixelRatio||1;
+  cv.width=W*dpr;cv.height=H*dpr;cv.style.width=W+'px';cv.style.height=H+'px';
+  const g=cv.getContext('2d');g.scale(dpr,dpr);
+  const orig=song.notes.filter(n=>on.has(n.t)&&n.ch!==9),cols=['--a','--c','--b'].map(v=>cssColor(box,v)),cG=cssColor(box,'--ghost'),cL=cssColor(box,'--line'),cM=cssColor(box,'--mute');
+  if(!orig.length){g.fillStyle=cM;g.font='15px Inter,sans-serif';g.fillText('Nothing to arrange yet.',16,H/2);return}
+  let t0=Infinity,t1=0,pl=127,ph=0;orig.forEach(n=>{t0=Math.min(t0,n.s);t1=Math.max(t1,n.e);pl=Math.min(pl,n.p);ph=Math.max(ph,n.p)});
+  pl-=2;ph+=2;const top=20,rh=(H-top-6)/(ph-pl+1),sx=(W-8)/Math.max(.5,t1-t0),X=t=>4+(t-t0)*sx,Y=p=>top+(ph-p)*rh,bh=Math.max(2,rh-1);
+  red.view={t0,sx};
+  g.font='12px Inter,sans-serif';g.textBaseline='middle';g.strokeStyle=cL;g.fillStyle=cM;
+  const span=t1-t0,step=span>300?60:span>120?30:span>40?10:5;
+  for(let s=Math.ceil(t0/step)*step;s<t1;s+=step){const x=Math.round(X(s))+.5;g.beginPath();g.moveTo(x,top);g.lineTo(x,H);g.stroke();if(x<W-40)g.fillText(fmtT(s),x+4,10)}
+  g.fillStyle=cG;orig.forEach(n=>g.fillRect(X(n.s),Y(n.p),Math.max(1,(n.e-n.s)*sx-.5),bh));
+  red.voices.forEach((vs,v)=>{g.fillStyle=cols[v];vs.forEach(n=>g.fillRect(X(n.s),Y(n.p),Math.max(1,(n.e-n.s)*sx-.5),bh))});
+}
+function msg(t,bad){$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'')}
+
+function drawRoll(){
+  const cv=$('cv'),box=$('roll');
+  let t0=Infinity,t1=0;view.spans.forEach(n=>{t0=Math.min(t0,n.s);t1=Math.max(t1,n.e)});
+  if(t0===Infinity){t0=0;t1=1}
+  const dur=t1+.5;
+  const W0=box.clientWidth-2,H=box.clientHeight-2,dpr=window.devicePixelRatio||1;
+  const fit=W0/(dur-t0||1),z=+$('zoom').value/100;
+  pps=Math.min(fit+(160-fit)*z*z,30000/dpr/(dur-t0||1));
+  if(pps<fit)pps=fit;
+  const W=Math.max(W0,Math.ceil((dur-t0)*pps));
+  cv.width=W*dpr;cv.height=H*dpr;cv.style.width=W+'px';cv.style.height=H+'px';
+  const g=cv.getContext('2d');g.scale(dpr,dpr);
+  const col=v=>{const e=document.createElement('i');e.style.color=`var(${v})`;box.append(e);const r=getComputedStyle(e).color;e.remove();return r};
+  const cols=[col('--a'),col('--c'),col('--b')],cG=col('--ghost'),cL=col('--line'),cM=col('--mute');
+  let pl=127,ph=0;view.ghost.concat(view.spans).forEach(n=>{pl=Math.min(pl,n.p);ph=Math.max(ph,n.p)});
+  if(pl>ph){pl=48;ph=84}pl-=2;ph+=2;
+  const top=20,rh=(H-top-6)/(ph-pl+1),X=t=>(t-t0)*pps,Y=p=>top+(ph-p)*rh;
+  g.font='12px Inter,sans-serif';g.textBaseline='middle';
+  for(let p=Math.ceil(pl);p<=ph;p++){if([1,3,6,8,10].includes(((p%12)+12)%12)){g.fillStyle=cL;g.globalAlpha=.35;g.fillRect(0,Y(p),W,rh);g.globalAlpha=1}}
+  const step=pps>60?1:pps>20?5:pps>6?10:30;
+  g.fillStyle=cM;g.strokeStyle=cL;g.lineWidth=1;
+  for(let s=Math.ceil(t0/step)*step;s<dur;s+=step){const x=Math.round(X(s))+.5;g.beginPath();g.moveTo(x,top);g.lineTo(x,H);g.stroke();g.fillText(fmtT(s),x+4,10)}
+  for(let p=Math.ceil(pl);p<=ph;p++)if(((p%12)+12)%12===0&&rh*12>30){g.fillStyle=cM;g.fillText('C'+(p/12-1),4,Y(p)+rh/2)}
+  const bh=Math.max(2,rh-1);
+  g.fillStyle=cG;view.ghost.forEach(n=>g.fillRect(X(n.s),Y(n.p),Math.max(1,(n.e-n.s)*pps-1),bh));
+  view.spans.forEach(n=>{g.fillStyle=cols[n.k];g.fillRect(X(n.s),Y(n.p),Math.max(1,(n.e-n.s)*pps),bh)});
+  if(!view.ghost.length){g.fillStyle=cM;g.font='15px Inter,sans-serif';g.fillText('No notes to show. Open a MIDI file or turn on a track.',16,H/2)}
+}
+
+function drawPath(){
+  const s=$('path'),[X0,X1,Y0,Y1]=gc.bounds,c=readCfg();
+  const bed=c.preset==='a1m'?180:c.preset==='h2'?340:256,S=100/bed;
+  const pts=gc.path.map(([x,y])=>(x*S).toFixed(2)+','+((bed-y)*S).toFixed(2)).join(' ');
+  s.setAttribute('viewBox','0 0 100 100');
+  s.innerHTML=`<rect x="${X0*S}" y="${(bed-Y1)*S}" width="${(X1-X0)*S}" height="${(Y1-Y0)*S}" fill="none" stroke="var(--line)" stroke-dasharray="1.5 1.5" stroke-width=".5"/>`+
+    `<polyline points="${pts}" fill="none" stroke="var(--a)" stroke-width=".35" stroke-linejoin="round" opacity=".85"/>`+
+    (gc.path.length?`<circle cx="${(gc.path[0][0]*S).toFixed(2)}" cy="${((bed-gc.path[0][1])*S).toFixed(2)}" r="1.6" fill="var(--b)"/>`:'');
+}
+
+/* sound preview with one square-wave oscillator per voice */
+function play(){
+  if(audio){stop();return}
+  if(!gc.tones.length)return;
+  try{
+    const ac=new (window.AudioContext||window.webkitAudioContext)(),t0=ac.currentTime+.1;
+    const mk=()=>{const o=ac.createOscillator(),gn=ac.createGain();o.type='square';gn.gain.value=0;o.connect(gn).connect(ac.destination);o.start(t0);return[o,gn]};
+    const osc=[mk(),mk(),mk()],lvl=[.05,.04,.045];
+    for(const[t,d,fs]of gc.tones){
+      const at=t0+t;
+      fs.forEach((f,i)=>{const[o,gn]=osc[i];if(f){o.frequency.setValueAtTime(f,at);gn.gain.setValueAtTime(lvl[i],at)}else gn.gain.setValueAtTime(0,at)});
+    }
+    const end=t0+gc.total;osc.forEach(([,gn])=>gn.gain.setValueAtTime(0,end));
+    audio={ac,t0};$('play').textContent='■ Stop';$('ph').style.display='block';
+    const tick=()=>{if(!audio)return;const el=audio.ac.currentTime-audio.t0;
+      if(el>gc.total+.2){stop();return}
+      const x=Math.max(0,el)*pps;$('ph').style.left=x+'px';
+      const r=$('roll');if(x>r.scrollLeft+r.clientWidth*.8||x<r.scrollLeft)r.scrollLeft=x-r.clientWidth*.2;
+      requestAnimationFrame(tick)};
+    requestAnimationFrame(tick);
+  }catch(e){msg('Sound preview is not available in this browser.',true)}
+}
+function stop(){if(audio){try{audio.ac.close()}catch(e){}audio=null}$('play').textContent='▶ Preview sound';$('ph').style.display='none';$('play3').textContent='▶ Preview 3 tracks';$('ph3').style.display='none'}
+
+/* preview of the 3-track arrangement: one soft oscillator per note */
+function play3(){
+  if(audio){stop();return}
+  const ns=red.voices.flatMap((vs,v)=>vs.map(n=>[n,v]));if(!ns.length||!red.view)return;
+  try{
+    const ac=new (window.AudioContext||window.webkitAudioContext)(),t0=ac.currentTime+.15,st=red.view.t0;
+    const master=ac.createGain();master.gain.value=.5;master.connect(ac.destination);
+    let end=0;
+    for(const[n,v]of ns){
+      const o=ac.createOscillator(),gn=ac.createGain(),a=t0+n.s-st,b=t0+n.e-st,lv=.1*n.v/127+.02;
+      o.type=v===2?'sine':'triangle';o.frequency.value=440*2**((n.p-69)/12);
+      gn.gain.setValueAtTime(0,a);gn.gain.linearRampToValueAtTime(lv,a+.01);gn.gain.setTargetAtTime(lv*.45,a+.01,.35);gn.gain.setTargetAtTime(0,b,.03);
+      o.connect(gn).connect(master);o.start(a);o.stop(b+.25);end=Math.max(end,n.e-st);
+    }
+    audio={ac};$('play3').textContent='■ Stop';$('ph3').style.display='block';
+    const tick=()=>{if(!audio||audio.ac!==ac)return;const el=ac.currentTime-t0;
+      if(el>end+.3){stop();return}
+      $('ph3').style.left=(4+Math.max(0,el)*red.view.sx)+'px';requestAnimationFrame(tick)};
+    requestAnimationFrame(tick);
+  }catch(e){$('msg3').textContent='Sound preview is not available in this browser.'}
+}
+
+function download(name,text){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:/\.mid$/.test(name)?'audio/midi':'text/plain'}));
+  a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+const base=()=>(songName||'song').replace(/\.(mid|midi)$/i,'').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_')||'song';
+
+/* events */
+$('file').addEventListener('change',e=>{if(e.target.files[0])openFile(e.target.files[0]);e.target.value=''});
+function openFile(f){
+  f.arrayBuffer().then(buf=>{const s=parseMidi(buf);$('fname').textContent=f.name;setSong(s,f.name)})
+    .catch(err=>msg('Could not read '+f.name+': '+err.message,true));
+}
+document.addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drag')});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drag')});
+document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drag');const f=e.dataTransfer.files[0];if(f)openFile(f)});
+$('preset').addEventListener('change',()=>{applyPreset($('preset').value);update()});
+$('reset').addEventListener('click',()=>{applyPreset($('preset').value);writeCfg(MUSIC);update()});
+$('cfg').addEventListener('input',e=>{if(e.target.id!=='preset'){stop();update()}});
+$('cfg').addEventListener('submit',e=>e.preventDefault());
+$('tracks').addEventListener('change',e=>{const t=+e.target.dataset.t;if(e.target.checked)on.add(t);else on.delete(t);stop();update()});
+$('zoom').addEventListener('input',()=>{drawRoll()});
+$('play').addEventListener('click',play);
+$('dl').addEventListener('click',()=>{if(!gc.tones.length){msg('Nothing to play yet.',true);return}download(base()+'.gcode',gc.text);msg('Downloaded '+base()+'.gcode. Copy it to the printer\'s microSD card and start it from the printer screen.')});
+$('copy').addEventListener('click',()=>{navigator.clipboard.writeText(gc.text).then(()=>msg('G-code copied to the clipboard.'),()=>msg('Copy was blocked by the browser.',true))});
+$('test').addEventListener('click',()=>{
+  const n=[{s:0,e:2,p:69,v:90,ch:0,t:0}];[60,62,64,65,67,69,71,72].forEach((p,i)=>n.push({s:2.5+i*.5,e:2.95+i*.5,p,v:90,ch:0,t:0}));
+  const c={...readCfg(),voices:1,transpose:0,lo:0,hi:127,tempo:100};
+  if(c.method==='m1006'){
+    const mid=[{s:7,e:9,p:64,v:90}],low=[{s:7,e:9,p:60,v:90}];n.push({s:7,e:9,p:67,v:90});
+    download('test_scale.gcode',makeM1006([n,mid,low],{...c,voices:3},'Test: A4 (440 Hz) for 2 s, a C major scale, then a 3-note C chord for 2 s').text);
+    msg('Downloaded test_scale.gcode: A4 for exactly 2 seconds, a scale, then a 3-note chord. If the first note is not 2 seconds long, adjust Length unit.');
+    return;
+  }
+  const r=buildSegments({notes:n},c,new Set([0]));download('test_scale.gcode',makeGcode(r.segs,c,'Test: A4 440 Hz for 2 s, then C major scale').text);
+  msg('Downloaded test_scale.gcode. A4 should read 440 Hz on a tuner.');
+});
+$('play3').addEventListener('click',play3);
+[0,1,2].forEach(v=>$('inst'+v).addEventListener('change',()=>{try{localStorage.setItem('midi2gcode-inst',JSON.stringify(inst().map(i=>i.prog)))}catch(e){}}));
+$('dl3').addEventListener('click',()=>{
+  if(!red.kept){$('msg3').textContent='Nothing to save yet.';return}
+  const name=base()+'_3track_acoustic.mid';
+  download(name,writeMidi(red,(songName||'Song')+' (3-track acoustic)',inst()));
+  $('msg3').className='msg';$('msg3').textContent='Downloaded '+name+'.';
+});
+$('use3').addEventListener('click',()=>{
+  if(!red.kept)return;
+  const ins=inst(),s={div:red.div,tempos:red.tempos,metas:red.metas,notes:[],tracks:[]};
+  red.voices.forEach((vs,v)=>{vs.forEach(n=>s.notes.push({s:n.s,e:n.e,ts:n.ts,te:n.te,p:n.p,v:n.v,ch:v,t:v}));s.tracks.push({idx:v,name:ins[v].name,count:vs.length,drums:false})});
+  s.notes.sort((a,b)=>a.s-b.s||b.p-a.p);
+  const nm=base()+' (3-track)';$('fname').textContent=nm;setSong(s,nm);
+  $('msg3').className='msg';$('msg3').textContent='The G-code above now uses the 3-track version. The printer plays two of its three voices.';
+  window.scrollTo({top:0,behavior:'smooth'});
+});
+let rt;const ro=new ResizeObserver(()=>{clearTimeout(rt);rt=setTimeout(()=>{drawRoll();drawRoll3()},120)});ro.observe($('roll'));ro.observe($('roll3'));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{drawRoll();drawRoll3()});
+
+const saved=load();
+if(saved&&!saved.method)delete saved.voices; /* settings saved before M1006 mode: let the new 3-voice default apply */
+applyPreset(saved&&PRESETS[saved.preset]?saved.preset:'x1');writeCfg(MUSIC);if(saved)writeCfg(saved);
+setSong(demo(),'Ode to Joy');
+}
+</script>
+</body>
+</html>
